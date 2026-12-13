@@ -8,8 +8,9 @@
 # 接实机时同一个库还当 WS 客户端用（sources.RemoteStateSource 连 WSL 里的桥进程），
 # 所以不需要再引入 websocket-client。`websockets.sync.client` 要 12.0 以上。
 #
-# twin/tools/ 下的 Python 脚本（fetch_assets.py / serve.py / library.py）也只用标准库，
+# twin/tools/ 下的 Python 脚本（fetch_assets.py / serve.py）也只用标准库，
 # 所以 clone 下来不装任何东西就能跑资产下载与动作库校验。
+# 可选的几何检查脚本 check_motions.py 另需 NumPy（python -m pip install numpy）。
 # twin/tools/*.mjs 是 Node 脚本，不走这里（它们零依赖，用 Node 内置的 WebSocket 与 fetch）。
 #
 # 桥进程 robot/robot_bridge.py 跑在 WSL 的 lerobot 环境里，那边也要有 websockets

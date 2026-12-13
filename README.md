@@ -1,12 +1,69 @@
 # One Arm, Three Bodies
 
-One motion, carried three ways: a real SO-ARM101, its digital double on a screen, and the code driving that frame, scrolling beside it. Course project for AIE3001 Artificial Intelligence and Human-Computer Interaction at CUHK-Shenzhen.
+**English** · [中文](README.zh-CN.md) · [Run without hardware](#demo) · [How it works](#implementation)
 
-This document covers the digital layer (`twin/`) and the interfaces on either side, in four parts: the technology stack, how preset motions reach the servos, how teleoperation works, and the visual styles.
+Move a desktop robot arm and its digital twin follows. On the next turn, the twin mirrors three joints while the physical arm keeps following the operator. A second screen shows the joint readings and highlights the code behind the motion. Which screen would you trust?
 
-**English** · [中文](README.zh-CN.md)
+An interactive installation for AIE3001, Artificial Intelligence and Human-Computer Interaction, at The Chinese University of Hong Kong, Shenzhen.
 
----
+![Browser preview showing the SO-101 twin lifting a red block beside joint readings and highlighted code](twin/live.png)
+
+*The browser preview combines the two exhibition screens. The red block is virtual.*
+
+<a id="demo"></a>
+
+## Run without hardware
+
+Use Python 3.12+ in a virtual environment and a WebGL-capable browser. From the repository root, install the backend dependency and fetch the model and JavaScript assets once.
+
+```bash
+python -m pip install -r twin/requirements.txt
+python twin/tools/fetch_assets.py
+python twin/server/main.py --no-record
+```
+
+Open <http://127.0.0.1:8000/> to watch a wave, a virtual pick-up and a bow. Drag to rotate the camera. Open the joint controls to pose the arm manually. This local loop works offline after setup.
+
+**Try the mirror interaction.** Stop the loop and run these commands in separate terminals. The first simulates the hardware bridge and the second serves the browser.
+
+```bash
+python robot/robot_bridge.py --fake --host 127.0.0.1 --drive hold
+```
+
+```bash
+python twin/server/main.py --source remote --remote-url ws://127.0.0.1:8765 --no-record
+```
+
+Reload the page. Press `1` for teleoperation, `3` to hold, then `1` again. After the one-second transition, compare the target and input columns (`目标 / 输入`). The base, elbow and wrist pitch now have opposite signs.
+
+## Three engineering decisions
+
+| Problem | Implementation | What to check |
+|---|---|---|
+| Several modes need the same serial port. | [One bridge](robot/robot_bridge.py) owns the port and switches between teleoperation, keyframes and hold. | Changing modes preserves the connection. |
+| The twin can move differently from the physical arm. | A [68-byte frame](twin/server/protocol.py) carries both `actual` and `target`. The [scheduler](twin/server/pipeline.py) mirrors only the display target. | Shoulder lift, wrist roll and gripper still follow the input. |
+| A bow looked plausible but crossed the tabletop. | [Forward kinematics](twin/tools/check_motions.py) checks gripper mesh vertices against the model table every 20 ms. | [Revising the shoulder and elbow keyframe](https://github.com/isochiot/Embodied-Arts/commit/b1325a39a7feebd2d93b688df922404c2b3794ac) changed the sampled minimum from **−56.3 mm to +24.0 mm**. |
+
+These clearances refer to the model. They do not measure the physical setup.
+
+## Reproduce the checks
+
+Run the following from the repository root. The stream test starts its own simulated bridge and backend. Only the last two checks require NumPy and the downloaded model.
+
+```bash
+python twin/server/library.py --check
+python twin/tools/check_stream.py
+python -m pip install numpy
+python twin/tools/check_motions.py
+python twin/tools/check_motions.py --compare-bow
+```
+
+[Browser controls and tests](twin/README.md) · [Hardware bridge](robot/README.md) · [Windows exhibition setup](scripts/README.md)
+
+<a id="implementation"></a>
+
+<details>
+<summary><strong>Technical notes on rendering, motion playback, teleoperation and visual styles</strong></summary>
 
 ## 0 The installation
 
@@ -14,7 +71,7 @@ This document covers the digital layer (`twin/`) and the interfaces on either si
 |---|---|---|
 | Ⅰ Physical | SO-ARM101, leader–follower, teleoperable, plays preset motions | `robot/` |
 | Ⅱ Digital | The 3D double in the browser, the only layer allowed to diverge | `twin/web/` |
-| Ⅲ Code | The code driving this very frame, scrolling full screen | `twin/web/src/code-plates.js` |
+| Ⅲ Code | Curated code excerpts highlighted by live state | `twin/web/src/code-plates.js` |
 
 Only the digital layer diverges. The code panel and the physical arm stay bound to real state: two true, one allowed to lie.
 
@@ -50,7 +107,7 @@ USB devices are therefore forwarded from Windows into WSL with `usbipd`, and the
 `robot/robot_bridge.py`, resident in WSL, owning the follower port:
 
 ```
-get_observation()  ──50 Hz──▶ six joint angles in digital space  ──30 Hz──▶ 68-byte frame ──▶ ws://:8765
+get_observation()  ──50 Hz──▶ six joint angles in digital space  ──30 Hz──▶ 68-byte frame ──▶ ws://localhost:8765
    serial reads                 zero offsets + gripper mapping                     clients
 ```
 
@@ -78,7 +135,7 @@ In the browser: decode 68 bytes, move each joint toward its target by `k = 1 - e
 
 One JSON per action, in `twin/server/motions/`:
 
-```json
+```text
 {
   "name": "wave",
   "title": "Wave",
@@ -147,11 +204,11 @@ Mode changes blend over 2 seconds with smoothstep. Without it, switching from a 
 
 ## 3 Teleoperation
 
-The bridge opens two ports, leader on ACM0 and follower on ACM1. Each cycle it reads `leader.get_action()` and writes it to the follower. That is what the official `lerobot-teleoperate` does: leader readings are already in hardware space and need no conversion.
+The exhibition setup used ACM0 for the leader and ACM1 for the follower. Each cycle it reads `leader.get_action()` and writes it to the follower. That is what the official `lerobot-teleoperate` does: leader readings are already in hardware space and need no conversion.
 
 Teleop shares the same write path as the other two modes; only the target source differs. Switching never restarts the process or drops torque.
 
-By default the bridge is read-only and disables follower torque immediately on connect. Otherwise the servos stay energised and the arm is as stiff as welded, impossible to pose by hand. Add `--keep-torque` when it should hold a pose on its own.
+The bridge starts in `hold` with torque enabled. The `--release-torque` flag changes the initial torque setting. See the [bridge notes](robot/README.md) for device configuration.
 
 ### Mirroring, briefly
 
@@ -199,32 +256,9 @@ Six presets:
 
 Colours are written in CSS once and read back by the 3D layer through `getComputedStyle`, so there is no half-applied state where the panel changed and the model did not. Every parameter lives on the operator console and is pushed to both audience screens over the backend WS. Each screen is a separate Chrome profile, and `localStorage` and `BroadcastChannel` do not cross between them.
 
-## 5 Running it
+</details>
 
-Requires **Python 3.12+**. The frontend has no build step and needs no npm.
-
-```bash
-pip install -r twin/requirements.txt
-python twin/tools/fetch_assets.py   # first run only; the only step needing network
-python twin/server/main.py          # http://127.0.0.1:8000/
-```
-
-Without hardware, the keyframe library stands in and the three actions loop on their own. With hardware: start the bridge in WSL first, then pass `--source remote`.
-
-One-command startup on Windows:
-
-```bat
-scripts\start_demo.cmd              rem exhibition mode, both screens fullscreen
-scripts\start_demo.cmd -NoRobot     rem no arm, screens only
-```
-
-| Window | URL |
-|---|---|
-| Digital | `http://127.0.0.1:8000/?view=twin&mode=exhibition` |
-| Code | `http://127.0.0.1:8000/?view=code&mode=exhibition` |
-| Console | `http://127.0.0.1:8000/?view=both` |
-
-### Layout
+## Layout
 
 | Path | Contents |
 |---|---|
@@ -235,7 +269,7 @@ scripts\start_demo.cmd -NoRobot     rem no arm, screens only
 | `scripts/` | Start/stop scripts |
 | `preparation/` | Course documents: proposal, tech plan, timeline |
 
-### Upstream
+## Upstream
 
 | Use | Source | Licence |
 |---|---|---|

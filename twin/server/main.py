@@ -1,6 +1,6 @@
 """数字层后端入口。一条命令起两个 listener：
 
-    D:/conda_envs/so101-twin/Scripts/python.exe twin/server/main.py
+    python twin/server/main.py
 
       ├─ 静态 HTTP :8000   server/static.py，与 tools/serve.py 共用同一份实现
       └─ 状态帧 WS :8001   websockets 库
@@ -263,7 +263,7 @@ def main() -> int:
     print(f"  页面      http://{config.HOST}:{args.http_port}/")
     print(f"  状态帧    ws://{config.HOST}:{args.ws_port}/state   {args.hz:g}Hz / {protocol.FRAME_SIZE} 字节")
     if src.kind == "remote":
-        print(f"  数据源    remote ← {args.remote_url}（WSL 里的桥进程，只读实机）")
+        print(f"  数据源    remote ← {args.remote_url}（桥进程）")
         print("  零位偏移  由桥进程负责（robot/offsets.json），这里不再加一遍")
     elif src.kind == "motion-library":
         print(f"  数据源    motion-library（动作库当实机侧的替身）")

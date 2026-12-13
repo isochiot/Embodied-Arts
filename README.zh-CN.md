@@ -1,12 +1,69 @@
 # 一臂三身
 
-同一个动作，被三种方式承载：一条真实的 SO-ARM101、屏幕上它的数字分身、旁边一直流着的那段驱动代码。港中深 AIE3001《人工智能与人机交互》课程作品。
+[English](README.md) · **中文** · [无硬件演示](#demo) · [技术说明](#implementation)
 
-本文讲数字层（`twin/`）和它两侧的接口，分四部分：整体技术构成、预设动作怎么落到舵机上、遥操怎么实现、屏幕上的几种艺术风格。
+第一次进入遥操，屏幕上的机械臂跟着实物一起动。第二次进入，实物仍然听从操作者，屏幕上的底座、肘部和腕部却转向了反方向。另一块屏幕保留关节读数，并高亮与当前动作相关的代码。此时，你会相信哪一块屏幕？
 
-[English](README.md) · **中文**
+香港中文大学（深圳）AIE3001《人工智能与人机交互》课程交互装置。
 
----
+![SO-101 数字模型夹起红色方块，右侧显示关节角和高亮代码](twin/live.png)
+
+*单屏预览把展览中的两块屏幕并排显示。红色方块是虚拟物体。*
+
+<a id="demo"></a>
+
+## 无硬件演示
+
+准备 Python 3.12+ 虚拟环境和支持 WebGL 的浏览器。在仓库根目录安装依赖，首次启动时下载模型与前端资源。
+
+```bash
+python -m pip install -r twin/requirements.txt
+python twin/tools/fetch_assets.py
+python twin/server/main.py --no-record
+```
+
+打开 <http://127.0.0.1:8000/>，可看到挥手、夹取虚拟方块和鞠躬三个动作循环播放。拖动鼠标旋转视角，展开「关节角」面板手动调整姿态。资源下载完成后可离线运行。
+
+**体验镜像交互。** 先停止动作库后端，再打开两个终端，分别启动模拟桥和数字层后端。
+
+```bash
+python robot/robot_bridge.py --fake --host 127.0.0.1 --drive hold
+```
+
+```bash
+python twin/server/main.py --source remote --remote-url ws://127.0.0.1:8765 --no-record
+```
+
+刷新页面，按 `1` 进入遥操，按 `3` 停住，再按 `1`。等一秒过渡完成后，对照底座、肘部和腕俯仰的目标角与输入角。
+
+## 三个工程问题
+
+| 问题 | 实现 | 如何验证 |
+|---|---|---|
+| 遥操和预设动作都要用同一个串口 | [桥接进程](robot/robot_bridge.py)独占串口，在进程内切换遥操、预设和保持三种模式 | 切换时无需重新连接设备 |
+| 数字分身反向运动时，如何保留真实读数 | [68 字节状态帧](twin/server/protocol.py)同时携带实测角和渲染目标，[调度器](twin/server/pipeline.py)只修改后者 | 对照两组数值，肩部、腕自转和夹爪仍保持同步 |
+| 鞠躬时夹爪是否穿过桌面 | 用 [URDF 正运动学](twin/tools/check_motions.py)每 20 ms 采样，计算夹爪网格顶点相对模型桌面的最低高度 | [调整肩、肘关键帧](https://github.com/isochiot/Embodied-Arts/commit/b1325a39a7feebd2d93b688df922404c2b3794ac)后，最低点由 **−56.3 mm 升至 +24.0 mm** |
+
+表中的高度来自模型采样。实机间隙还受装配、标定和舵机误差影响。
+
+## 复现实验
+
+在仓库根目录运行。状态流检查会自行启动本机模拟桥与后端。只有最后两项轨迹检查需要 NumPy 和已下载的模型。
+
+```bash
+python twin/server/library.py --check
+python twin/tools/check_stream.py
+python -m pip install numpy
+python twin/tools/check_motions.py
+python twin/tools/check_motions.py --compare-bow
+```
+
+[前端操作与测试](twin/README.md) · [实机桥接](robot/README.md) · [Windows 展览环境](scripts/README.md)
+
+<a id="implementation"></a>
+
+<details>
+<summary><strong>展开技术说明，查看渲染、动作回放、遥操与视觉风格</strong></summary>
 
 ## 0 装置构成
 
@@ -14,7 +71,7 @@
 |---|---|---|
 | Ⅰ 实体 | SO-ARM101，leader-follower，可遥操、可跑预设动作 | `robot/` |
 | Ⅱ 数字层 | 浏览器里的 3D 分身，唯一允许偏离实机的一层 | `twin/web/` |
-| Ⅲ 代码层 | 驱动这一帧的那段代码本身，整屏滚动 | `twin/web/src/code-plates.js` |
+| Ⅲ 代码层 | 滚动展示代码片段，按当前状态高亮 | `twin/web/src/code-plates.js` |
 
 三层里只有数字层会偏离。代码层和实体层始终绑在真实状态上，两层真，一层可以假。
 
@@ -50,7 +107,7 @@ lerobot 是 Linux 生态，`SO101Follower` 走 Feetech 总线。串口点对点�
 `robot/robot_bridge.py`，WSL 里常驻，独占 follower 串口：
 
 ```
-get_observation()  ──50 Hz──▶ 换算成数字层六关节度  ──30 Hz──▶ 68 字节帧 ──▶ ws://:8765
+get_observation()  ──50 Hz──▶ 换算成数字层六关节度  ──30 Hz──▶ 68 字节帧 ──▶ ws://localhost:8765
    串口读数                     零位 offset + 夹爪映射                  各客户端
 ```
 
@@ -78,7 +135,7 @@ get_observation()  ──50 Hz──▶ 换算成数字层六关节度  ──30
 
 一个动作一个 JSON，放在 `twin/server/motions/`：
 
-```json
+```text
 {
   "name": "wave",
   "title": "挥手",
@@ -147,13 +204,13 @@ offsets 必须实测量（`--capture-zero`），不能按公式推。腕部那�
 
 ## 3 遥操
 
-桥开两个串口，leader 在 ACM0，follower 在 ACM1。每圈读 leader 的 `get_action()` 写给 follower。官方 `lerobot-teleoperate` 就是这个做法，leader 的读数本身就在实机空间，不用换算。
+展览机在这里使用 ACM0 连接 leader，ACM1 连接 follower。每圈读 leader 的 `get_action()` 写给 follower。官方 `lerobot-teleoperate` 就是这个做法，leader 的读数本身就在实机空间，不用换算。
 
 遥操档和其他两档共用同一条写路径，区别只在目标来源。切档不重启进程，也不断扭矩。
 
-默认不加档位时桥是只读的，连上之后立刻断掉 follower 扭矩。否则舵机使能着，臂硬得像焊住，根本掰不动。要让它自己撑住姿态，加 `--keep-torque`。
+桥默认以 `hold` 启动，保持扭矩。`--release-torque` 只影响初始扭矩设置。具体档位和串口配置见[实机说明](robot/README.md)。
 
-### 反向（顺带一提）
+### 镜像交互
 
 只在遥操档发生。
 
@@ -199,32 +256,9 @@ float grid = dot(weights, vec3(crossed(p.yz), crossed(p.xz), crossed(p.xy)));
 
 颜色只写在 CSS 一处，3D 用 `getComputedStyle` 读，所以不会出现面板改了 3D 没改这种半生效状态。参数都在操作台上，改完通过后端 WS 推给两块观众屏。它们各自是独立的 Chrome profile，`localStorage` 和 `BroadcastChannel` 在它们之间不互通。
 
-## 5 跑起来
+</details>
 
-需要 **Python 3.12+**，前端零构建、不需要 npm。
-
-```bash
-pip install -r twin/requirements.txt
-python twin/tools/fetch_assets.py   # 第一次必跑，唯一需要外网的一步
-python twin/server/main.py          # http://127.0.0.1:8000/
-```
-
-不接机械臂时默认用动作库当替身，三个动作自己循环。接实机：WSL 里先起桥，再 `--source remote`。
-
-Windows 一键起全套：
-
-```bat
-scripts\start_demo.cmd              rem 展览模式，两块屏全屏
-scripts\start_demo.cmd -NoRobot     rem 不接机械臂，只演屏幕
-```
-
-| 窗口 | 地址 |
-|---|---|
-| 数字层 | `http://127.0.0.1:8000/?view=twin&mode=exhibition` |
-| 代码层 | `http://127.0.0.1:8000/?view=code&mode=exhibition` |
-| 操作台 | `http://127.0.0.1:8000/?view=both` |
-
-### 目录
+## 目录
 
 | 目录 | 内容 |
 |---|---|
@@ -235,7 +269,7 @@ scripts\start_demo.cmd -NoRobot     rem 不接机械臂，只演屏幕
 | `scripts/` | 启停脚本 |
 | `preparation/` | 课程文档：提案、技术方案、时间线 |
 
-### 开源来源
+## 开源来源
 
 | 用途 | 来源 | 许可 |
 |---|---|---|

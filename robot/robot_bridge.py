@@ -20,8 +20,8 @@ USB 小键盘发的都是这同一条消息。切档时有平滑过渡（`RAMP_S
 为什么要单独一个进程：串口只能有一个主人。桥独占 /dev/ttyACM1，twin 后端和浏览器
 各当客户端连过来，前端一行不用改（68 字节帧与 protocol.py 完全一致）。
 
-**默认只读**：不调 `send_action`，并且连上之后立刻断掉 follower 的扭矩 —— 不然舵机使能着，
-臂会硬得像焊住，S1 阶段根本没法手掰。`--keep-torque` 可以反过来（让它自己撑住姿态）。
+默认以 hold 启动，保持 follower 扭矩，当前档位不发送新动作。
+--release-torque 只控制连接时的扭矩设置，不会禁用后续的切档消息。
 
 要"人掰 leader、follower 跟着动、屏幕同时跟着动"，加 `--teleop`：桥自己开 leader、
 每圈读 leader 写给 follower，对外照旧只推 follower 的状态帧。这样就不用（也不能）
@@ -430,7 +430,7 @@ class SerialRobot:
             else:
                 bus.disable_torque()
         except Exception as exc:  # noqa: BLE001
-            print(f"  [!] 切换扭矩失败：{exc!r}（臂可能掰不动，可用 --keep-torque 反过来试）")
+            print(f"  [!] 切换扭矩失败：{exc!r}（请检查设备状态）")
 
     def read(self) -> dict:
         return self.robot.get_observation()
@@ -447,7 +447,7 @@ class SerialRobot:
 
 
 class SerialLeader:
-    """遥操用的 leader 臂。只在 --teleop 时打开：桥自己读 leader、写 follower，
+    """遥操用的 leader 臂。除非指定 --no-leader，否则启动时打开：桥自己读 leader、写 follower，
     对外仍然只推 follower 的状态帧 —— 这样"人手带它动"和"屏幕跟着动"能同时成立。"""
 
     # lerobot 里 SO 系列 leader 的配置有两层：SOLeaderConfig 是**不带 id 的底座**，

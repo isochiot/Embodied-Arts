@@ -2,7 +2,7 @@
 
 课程项目「一臂三身」里屏幕那一侧。装置由三层组成：真实机械臂（SO-ARM101）、屏幕左半的数字层（3D 数字孪生）、屏幕右半的代码面板。
 
-这个仓库是数字层：一个 Python 后端按 30 Hz 广播六个关节角，一个零构建的浏览器前端把它渲染成随动的机械臂，并把这条数据通路本身显示在屏幕右半。硬件侧在 `../robot/`，一个常驻进程独占串口，三种驱动档（遥操、预设动作、停住）在它里面切。
+本目录是数字层：一个 Python 后端按 30 Hz 广播六个关节角，一个零构建的浏览器前端把它渲染成随动的机械臂，并把这条数据通路本身显示在屏幕右半。硬件侧在 `../robot/`，一个常驻进程独占串口，三种驱动档（遥操、预设动作、停住）在它里面切。
 
 演示时两块外接屏各开一个窗口：`?view=twin` 只有数字层，`?view=code` 只有代码层。`?view=both`（默认）是一块屏上并排两块，本机单屏验证用这个。展览模式（`?mode=exhibition`）是启动脚本的默认：屏上只剩机械臂和一段代码，操作者入口不生成节点。要带标题条的普通观众页，URL 去掉 `mode=exhibition`，或启动脚本加 `-NoExhibition`。
 
@@ -10,14 +10,15 @@
 
 ## 快速开始
 
-需要 **Python 3.12+** 和 **Node 22+**（Node 只在跑自检与探测脚本时用到，它们依赖 Node 内置的 `WebSocket`）。前端零构建，不需要 npm。
+运行演示需要 **Python 3.12+**。浏览器自检与探测脚本另需 Node.js 22+。前端零构建，不需要 npm。
 
 ```bash
-git clone <repo> && cd <repo>
+git clone https://github.com/isochiot/Embodied-Arts.git
+cd Embodied-Arts
 
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r twin/requirements.txt
+python -m pip install -r twin/requirements.txt
 
 python twin/tools/fetch_assets.py  # 第一次必跑：拉 three / urdf-loader / SO-101 的 URDF 与 STL
 python twin/server/main.py         # 起服务
@@ -25,18 +26,36 @@ python twin/server/main.py         # 起服务
 
 浏览器打开 `http://127.0.0.1:8000/`。
 
-`fetch_assets.py` 是唯一需要外网的一步。它同时做四层校验：文件存在与大小、vendor 的 import 闭包完整、URDF 能解析、URDF 引用的网格都在。缺什么直接报出来，不会等到页面白屏才发现。
+首次安装依赖、下载模型和渲染库需要联网。下载完成后可以离线演示。它同时做四层校验：文件存在与大小、vendor 的 import 闭包完整、URDF 能解析、URDF 引用的网格都在。缺什么直接报出来，不会等到页面白屏才发现。
+
+<a id="mock-bridge"></a>
+
+### 不接硬件体验镜像
+
+先停止默认的动作库后端。在仓库根目录开两个终端，使用同一个 Python 环境。第一个终端提供模拟关节读数，第二个终端把它们转发给浏览器。
+
+```bash
+python robot/robot_bridge.py --fake --host 127.0.0.1 --drive hold
+```
+
+```bash
+python twin/server/main.py --source remote --remote-url ws://127.0.0.1:8765 --no-record
+```
+
+打开 <http://127.0.0.1:8000/?view=both>。从「停住」开始按 `1` 进入跟随，按 `3` 回到停住，再按 `1`。过渡约一秒后，「目标 / 输入」栏中底座、肘部和腕俯仰的两个角度互为相反数，其余三个关节保持同步。重复点击当前档位不会增加进入次数。普通动作库模式只循环播放预设动作，无法触发这个切换。
+
+代码面板的「目标 / 输入」两列对应同一帧的 `target` 和 `actual`。输入来自动作库、模拟桥或实机桥。手动面板显示模型当前姿态，平滑插值期间可能与目标不同。
 
 ### 常用开关
 
 ```bash
-python twin/server/main.py --http-port 8080 --ws-port 8081   # 换端口
+python twin/server/main.py --http-port 8080 --ws-port 8081   # 打开 http://127.0.0.1:8080/?ws=ws://127.0.0.1:8081/state
 python twin/server/main.py --no-record                       # 不写 JSONL 留档
 python twin/server/main.py --quiet                           # 不每 5 秒打一行进度
 python twin/server/main.py --source remote --remote-url ws://localhost:8765   # 接实机（桥进程见 ../robot/README.md）
 python twin/tools/serve.py                                   # 纯静态服务，页面停在零位
 python twin/server/library.py --check                        # 只校验三个动作文件，不起服务
-python twin/tools/check_motions.py                           # 按 URDF 算动作路径的离地高度
+python twin/tools/check_motions.py                           # 需 NumPy，计算模型中的离地高度
 ```
 
 ### 页面参数
@@ -57,7 +76,7 @@ python twin/tools/check_motions.py                           # 按 URDF 算动�
 
 操作台改完参数，两块观众屏会立刻跟着变。刷新也会保留上一次的设置。要钉死某个窗口的配色就在它的 URL 上写 `?preset=...`，那样它不再跟随操作台。
 
-驱动档在代码层最上面三个按钮，键盘 `1` 遥操跟随 / `2` 自动·预设 / `3` 停住 / `0` 暂停继续。三个入口发的都是同一条 WS 控制消息，后端转给 `../robot/robot_bridge.py`。
+接入实机桥或模拟桥时，代码层上方的三个按钮用于切换驱动档，键盘 `1` 遥操跟随 / `2` 自动·预设 / `3` 停住 / `0` 暂停继续。三个入口发的都是同一条 WS 控制消息，后端转给 `../robot/robot_bridge.py`。
 
 ## 现在是什么样
 
@@ -102,15 +121,39 @@ python twin/tools/check_motions.py                           # 按 URDF 算动�
 
 ## 自检
 
+在仓库根目录运行。前三项不需要模型。`check_stream.py` 自动启动模拟桥和后端，检查三个客户端之间的外观同步、镜像和恢复跟随。后两项检查需要已下载的资产，轨迹计算另需 NumPy。
+
 ```bash
-node twin/tools/selftest.mjs                                  # 无头 Chrome + CDP，跑完整链路
-D:/conda_envs/so101-twin/Scripts/python.exe twin/tools/check_motions.py   # 动作路径离地高度
-python twin/server/library.py --check                         # 动作文件本身
+python twin/server/library.py --check
+python robot/selftest.py
+python twin/tools/check_stream.py
+python twin/tools/fetch_assets.py --check
+python -m pip install numpy
+python twin/tools/check_motions.py --dt 0.02
 ```
 
-`selftest.mjs` 起无头 Chrome，通过 CDP 读页面内部状态，断言分九组：模型、传输、单位、运动、暂停、接管、偏离、渲染、抓取。总共 24 类显式断言、39 处断言点。其中「反向期间实机读数确实仍在变」是用来防假阳性的：如果数据源停了，后面几条「屏幕不跟随」的断言会在臂根本没动的情况下全部通过。
+### 轨迹检查
 
-`check_motions.py` 不开浏览器，直接按 URDF 算正运动学，沿 `library.Action` 的采样曲线逐点求离地高度。之所以要有它：`bow` 的第二个关键帧一度把夹爪伸到桌面以下 67 mm，`pick_red_block` 的抓取帧穿下去 17 mm。数字层里看不出来，3D 穿模要盯着才发现，所以拿数算。
+脚本用 URDF 求正运动学，按播放程序的插值曲线每 20 ms 采样一次。以全零姿态的模型最低点为桌面，逐帧计算夹爪网格顶点的最低高度。整机最低高度包含固定底座，比较动作要看「夹爪最低」这一列。
+
+| 动作 | 夹爪最低点 | 观察 |
+|---|---:|---|
+| 鞠躬，修改前 | −56.3 mm | 肩部抬落 20°、肘部弯伸 45° |
+| 鞠躬，修改后 | +24.0 mm | 肩部抬落 12°、肘部弯伸 30° |
+| 夹取红方块 | +9.0 mm | 原先旋转包围盒的估计出现误报 |
+| 挥手 | +199.2 mm | 夹爪全程高于模型桌面 |
+
+[关键帧修改记录](https://github.com/isochiot/Embodied-Arts/commit/b1325a39a7feebd2d93b688df922404c2b3794ac)保留了原始动作。运行 `python twin/tools/check_motions.py --compare-bow` 可以用同一模型复算两版。计算忽略了装配公差和舵机误差，结果仅代表模型在采样时刻的几何间隙。
+
+### 浏览器自检
+
+先启动默认后端或上文的模拟桥与后端，再在另一个终端运行以下命令。需要 Node.js 22+ 和 Chrome 或 Edge，可用环境变量 `CHROME_PATH` 指定浏览器。测试会发送控制消息，请只连接测试环境。
+
+```bash
+node twin/tools/selftest.mjs
+```
+
+脚本检查模型、状态流、关节单位、运动、暂停、手动接管、渲染和虚拟抓取。接入模拟桥时还会验证镜像切换。各模式跳过的项目会打印在终端中。
 
 ## 开源来源
 
