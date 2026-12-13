@@ -236,9 +236,9 @@ export function createConsole(
   if (!exhibit) {
     jointBlock = el('section', 'block');
     const h = el('h2', 'block-head');
-    // 列标题并进这一行：六行数据旁边再单开一行「关节 / 行程 / 目标 / 实际」，
+    // 列标题并进这一行：六行数据旁边再单开一行「关节 / 行程 / 目标 / 输入」，
     // 挤掉的是代码区的高度，而代码才是这块屏的主角。
-    h.append(el('span', 'lead', '关节角'), el('em', null, '目标 / 实际 · 度'));
+    h.append(el('span', 'lead', '关节角'), el('em', null, '目标 / 输入 · 度'));
     jointBlock.append(h);
 
     // 六行读数放进一个网格里：屏够宽就分两列，高度直接省一半 —— 这块屏的高度
@@ -261,6 +261,8 @@ export function createConsole(
       gauge.append(zero, act, tgt);
       const tgtNum = el('span', 'jnum', '0.0');
       const actNum = el('span', 'jnum', '0.0');
+      tgtNum.title = '数字模型的目标角';
+      actNum.title = '当前数据源的输入角（镜像前）';
       row.append(nameEl, gauge, tgtNum, actNum);
       jointGrid.append(row);
       const r = {
@@ -750,7 +752,8 @@ export function createConsole(
       for (let i = 0; i < rows.length; i += 1) {
         const r = rows[i];
         const t = s.targetDeg?.[i] ?? 0;
-        const a = s.appliedDeg?.[i] ?? 0;
+        // 两种布局都对照同一帧的目标与输入，屏幕插值后的角度另见手动面板。
+        const a = s.actualDeg?.[i] ?? 0;
         const tn = t.toFixed(1);
         const an = a.toFixed(1);
         if (r.last[0] !== tn) {

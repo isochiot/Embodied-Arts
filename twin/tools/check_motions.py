@@ -1,12 +1,12 @@
 #!/usr/bin/env python
 """动作离地高度自检：不打开浏览器，直接按 URDF 算正运动学。
 
-    D:/conda_envs/so101-twin/Scripts/python.exe twin/tools/check_motions.py
-    ... check_motions.py --dt 0.01 --min-clearance 5
+    python -m pip install numpy
+    python twin/tools/check_motions.py
+    python twin/tools/check_motions.py --dt 0.01
 
-为什么要有它：2026-11-26 之前 `bow` 的第二个关键帧把夹爪伸到桌面以下 67mm，
-实机上就是拿夹爪去撞桌子；`pick_red_block` 的抓取帧也穿下去 17mm。
-数字层里看不出这种事（3D 穿模要盯着看才发现），所以拿数算。
+按模型网格复算，旧版鞠躬动作的夹爪最低点为 −56.3 mm，修改后为 +24.0 mm。
+夹取动作的最低点为 +9.0 mm。结果只描述采样时刻的几何间隙。
 
 算法：URDF 的 z 轴向上，页面把根节点绕 X 转 -90°（`robot.js`）换成 Y 向上，
 再整体下移让包围盒最低点落在 y=0（`groundModel`）。所以
@@ -138,7 +138,7 @@ class Model:
         return out
 
     def extremes(self, Tmap: dict, links=None):
-        """返回 (min_z, 顶点总数)，z 是 URDF 的竖直轴。"""
+        """返回指定部件在 URDF 竖直轴上的最低点（米）。"""
         lo = np.inf
         for link, T in Tmap.items():
             if links is not None and link not in links:
@@ -159,13 +159,29 @@ class Model:
         return allp.min(axis=0), allp.max(axis=0)
 
 
+def samples(model, action, dt):
+    """对整个循环采样，包含最后一个不足 dt 的时间段。"""
+    for i in range(math.ceil(action.total / dt)):
+        t = i * dt
+        joints = action.sample(t)
+        q = {name: math.radians(v) for name, v in zip(config.JOINT_ORDER, joints)}
+        yield t, joints, model.link_transforms(q)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="预设动作的离地高度自检")
     ap.add_argument("--dt", type=float, default=0.02, help="采样步长（秒），默认 0.02")
     ap.add_argument("--min-clearance", type=float, default=0.0, help="要求的最低点（米），默认 0（不许穿到桌面以下）")
+    ap.add_argument("--compare-bow", action="store_true", help="对比历史鞠躬动作和当前动作的夹爪最低高度（只做离线计算）")
     ap.add_argument("--quiet", action="store_true", help="只打结论")
     args = ap.parse_args()
 
+    if not math.isfinite(args.dt) or args.dt <= 0:
+        ap.error("--dt 需要正的有限秒数")
+    if not math.isfinite(args.min_clearance):
+        ap.error("--min-clearance 需要有限数值（米）")
+    if not URDF.is_file():
+        ap.error("找不到模型，请先运行 python twin/tools/fetch_assets.py")
     model = Model(URDF)
 
     # 全零姿态：既是地面基准，也是 FK 正确性的自检
@@ -182,19 +198,37 @@ def main() -> int:
         print("  页面量到的是  x=0.4296  高=0.2681  深=0.1109  ← 对得上才说明正运动学没错")
         print(f"  地面基准 offset = {-offset:+.4f} m\n")
 
+    if args.compare_bow:
+        # 历史输入仅在内存中重建，不把越过桌面的动作放进可播放的动作库。
+        path = config.MOTIONS_DIR / "bow.json"
+        current = json.loads(path.read_text(encoding="utf-8"))
+        # b1325a3 的父提交 12452f1 中的三组关键帧和对应时长。
+        previous = {
+            "name": "bow", "title": "鞠躬（旧）",
+            "poses": [
+                {"move": 0.8, "hold": 0.1, "joints": [0, 0, 0, 0, -90, 0]},
+                {"move": 1.1, "hold": 0.55, "joints": [0, 20, 45, 0, -90, 0]},
+                {"move": 1.1, "hold": 0.1, "joints": [0, 0, 0, 0, -90, 0]},
+            ],
+        }
+        for label, data in (("12452f1", previous), ("当前动作", current)):
+            action = library.Action(data, path)
+            lowest = min(model.extremes(transforms, GRIPPER_LINKS) + offset
+                         for _, _, transforms in samples(model, action, args.dt))
+            print(f"{label}  鞠躬时夹爪最低点 {lowest * 1000:+.1f} mm")
+        return 0
+
     bad = []
     files = sorted(p for p in config.MOTIONS_DIR.glob("*.json") if not p.name.startswith("_"))
+    if not files:
+        ap.error(f"动作目录为空：{config.MOTIONS_DIR}")
     for path in files:
         act = library.Action(json.loads(path.read_text(encoding="utf-8")), path)
-        n = max(1, int(act.total / args.dt))
+        n = max(1, math.ceil(act.total / args.dt))
         worst = (np.inf, 0.0, None)          # (世界 y, t, joints)
         worst_grip = (np.inf, 0.0)
         low = 0
-        for i in range(n):
-            t = i * args.dt
-            joints = act.sample(t)
-            q = {name: math.radians(v) for name, v in zip(config.JOINT_ORDER, joints)}
-            Tmap = model.link_transforms(q)
+        for t, joints, Tmap in samples(model, act, args.dt):
             y = model.extremes(Tmap) + offset
             yg = model.extremes(Tmap, GRIPPER_LINKS) + offset
             if y < args.min_clearance:
@@ -217,9 +251,9 @@ def main() -> int:
 
     print()
     if bad:
-        print(f"有 {len(bad)} 个动作会碰到桌面：{', '.join(bad)}")
+        print(f"有 {len(bad)} 个动作低于设定的整机间隙阈值：{', '.join(bad)}")
         return 1
-    print("所有动作都在桌面以上")
+    print("所有动作的采样点均满足模型间隙要求")
     return 0
 
 

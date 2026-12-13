@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """桥进程 + 数据源自检，不需要机械臂。
 
-    D:/conda_envs/so101-twin/Scripts/python.exe robot/selftest.py
+    python robot/selftest.py
     python robot/selftest.py --url ws://127.0.0.1:8765     # 对着已起来的桥跑
 
 没找到桥就自己用 --fake 起一个（临时，测完杀掉）。检查的是能判定的东西：
-换算公式、offset 文件两种写法、帧长/帧率/序号、target==actual、断流不补零。
+换算公式、offset 文件、帧长/帧率/序号、target==actual、未连接时的初始状态。
 真机姿态对不对这件事自检判不了 —— 那要靠眼睛看。
 """
 
@@ -54,7 +54,7 @@ def check_frame(url, n=45):
         t0 = time.perf_counter()
         frames, hello = [], None
         while len(frames) < n:
-            msg = c.recv()
+            msg = c.recv(timeout=5)
             if isinstance(msg, str):
                 hello = hello or json.loads(msg)
                 continue
@@ -69,8 +69,9 @@ def check_frame(url, n=45):
     chk(20 <= hz <= 40, "推帧 30Hz 量级", f"{hz:.1f} fps")
     chk(all(f["mode"] == 0 and f["blend"] == 255 for f in frames), "桥只报跟随（mode 0 / blend 255）")
     chk(all(f["target"] == f["actual"] for f in frames), "target 与 actual 一致（偏离由后端算）")
-    span = max(max(f["actual"][:5]) - min(f["actual"][:5]) for f in frames)
-    chk(span > 0.01, "六关节在动", f"极差 {span:.1f}°")
+    angles = zip(*(f["actual"] for f in frames))
+    span = max(max(joint) - min(joint) for joint in angles)
+    chk(span > 0.01, "采样期间关节角有变化", f"最大变化 {span:.1f}°")
     return frames
 
 
@@ -103,24 +104,27 @@ def main() -> int:
     chk(abs(off[4] + 87.4) < 0.5 and max(abs(v) for v in off[:4]) < 8.0, "实测那组算出来的样子（腕 ≈ -87）", str(off))
 
     print("offsets 文件")
-    tmp = Path(tempfile.mkdtemp(dir=str(ROOT / ".tmp")))
-    p = tmp / "arr.json"
-    p.write_text(json.dumps([1, 2, 3, 4, 5, 6]), encoding="utf-8")
-    chk(rb.load_offsets(p) == ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], True), "数组写法")
-    p2 = tmp / "named.json"
-    p2.write_text(json.dumps({"shoulder_pan": -3.5}), encoding="utf-8")
-    off, _ = rb.load_offsets(p2)
-    chk(off[0] == -3.5 and off[1:] == [0.0] * 5, "按关节名写法，缺的补 0")
-    p3 = tmp / "captured.json"  # capture-zero 实际打印的格式
-    p3.write_text(
-        json.dumps({"note": "…", "reference": [0, 0, 0, 0, -90, 0], "offsets": {"shoulder_pan": -3.5}}),
-        encoding="utf-8",
-    )
-    off, found = rb.load_offsets(p3)
-    chk(found and off[0] == -3.5 and off[4] == 0.0, "capture-zero 的输出格式能被读回")
-    chk(rb.load_offsets(tmp / "none.json") == ([0.0] * 6, False), "文件不存在 → 全 0 并标记")
+    scratch = ROOT / ".tmp"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as folder:
+        tmp = Path(folder)
+        p = tmp / "arr.json"
+        p.write_text(json.dumps([1, 2, 3, 4, 5, 6]), encoding="utf-8")
+        chk(rb.load_offsets(p) == ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], True), "数组写法")
+        p2 = tmp / "named.json"
+        p2.write_text(json.dumps({"shoulder_pan": -3.5}), encoding="utf-8")
+        off, _ = rb.load_offsets(p2)
+        chk(off[0] == -3.5 and off[1:] == [0.0] * 5, "按关节名写法，缺的补 0")
+        p3 = tmp / "captured.json"  # capture-zero 实际打印的格式
+        p3.write_text(
+            json.dumps({"note": "…", "reference": [0, 0, 0, 0, -90, 0], "offsets": {"shoulder_pan": -3.5}}),
+            encoding="utf-8",
+        )
+        off, found = rb.load_offsets(p3)
+        chk(found and off[0] == -3.5 and off[4] == 0.0, "capture-zero 的输出格式能被读回")
+        chk(rb.load_offsets(tmp / "none.json") == ([0.0] * 6, False), "文件不存在 → 全 0 并标记")
 
-    print("断流")
+    print("首次连接失败")
     dead = sources.RemoteStateSource(url="ws://127.0.0.1:9/state", wait_first=0.5)
     chk(dead.sample(0) == [0.0] * 6, "连不上时不出帧、sample 给零位")
     chk("未连上" in dead.describe(0)[1], "describe 说清没连上", dead.describe(0)[1])
@@ -130,11 +134,13 @@ def main() -> int:
     if not wait_port(port, timeout=0.5):
         print(f"\n没找到 {url}，用 --fake 起一个临时的桥")
         proc = subprocess.Popen(
-            [sys.executable, str(HERE / "robot_bridge.py"), "--fake", "--teleop", "--ws-port", str(port)],
+            [sys.executable, str(HERE / "robot_bridge.py"), "--fake", "--teleop", "--host", "127.0.0.1", "--ws-port", str(port)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
         if not wait_port(port):
+            proc.terminate()
+            proc.wait()
             print("  起不来，自检中止")
             return 1
 
@@ -153,6 +159,7 @@ def main() -> int:
     finally:
         if proc is not None:
             proc.terminate()
+            proc.wait()
 
     print("\n全部通过" if OK else "\n有失败项")
     return 0 if OK else 1

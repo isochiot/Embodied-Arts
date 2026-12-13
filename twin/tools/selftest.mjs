@@ -223,7 +223,7 @@ async function main() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
   } catch (err) {
     console.error(`目标页面打不开（${err.message}）`);
-    console.error(`先起服务：D:/conda_envs/so101-twin/Scripts/python.exe twin/server/main.py`);
+    console.error(`先起服务：python twin/server/main.py`);
     console.error(`只想看模型不连后端的话，用 twin/tools/serve.py 起静态服务，并加 --no-stream`);
     return 2;
   }
@@ -231,7 +231,7 @@ async function main() {
   // 状态流那几项要后端在跑。环境问题和代码问题的结论要分开，所以这里单列一条。
   if (!NO_STREAM && !(await probeWs(WS_URL))) {
     console.error(`后端的状态帧端口连不上：${WS_URL}`);
-    console.error(`先起后端：D:/conda_envs/so101-twin/Scripts/python.exe twin/server/main.py`);
+    console.error(`先起后端：python twin/server/main.py`);
     console.error(`只跑静态检查就加 --no-stream`);
     return 2;
   }
@@ -404,7 +404,7 @@ async function main() {
         await clickButton(cdp, '回到跟随');
         await sleep(300);
 
-        // ——— 反向：只在遥操档、只反基础回转 + 肩部抬落、依次切换
+        // ——— 反向：只在遥操档、只反底座回转、肘部和腕俯仰、依次切换
         // 放在接管之后：切档会让桥开始写 follower，假桥"写什么读什么"，
         // 之后的读数就不再扫掠了，前面几条依赖"真的在动"的检查会被这步搅掉。
         if (!remoteDrive) {
@@ -440,7 +440,7 @@ async function main() {
           const col = (i, f) => snap.map((s) => f(s, i));
           const spread = (arr) => Math.max(...arr) - Math.min(...arr);
           const moved = Math.max(...[0, 1, 2, 3].map((i) => spread(col(i, (s, k) => s.actual[k]))));
-          check(moved > 2, '反向期间实机读数确实在变（否则下面几条不成立）', `最大关节变化 ${moved.toFixed(1)}°`);
+          check(moved > 2, '反向期间输入读数确实在变（否则下面几条不成立）', `最大关节变化 ${moved.toFixed(1)}°`);
 
           const mirrorErr = Math.max(
             ...[0, 2, 3].map((k) => Math.max(...col(k, (s, j) => Math.abs(s.target[j] + s.actual[j])))),
